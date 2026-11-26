@@ -1,6 +1,6 @@
 SUMMARY = "Data Logging System daemon"
 DESCRIPTION = "USB telemetry ingestion daemon for the Raspberry Pi 4: reads \
-attitude/speed/position JSON over USB via termios, buffers in RAM, and \
+attitude/speed/position JSON over USB, buffers in RAM, and \
 persists to SQLite in batched transactions, with an IPC-driven \
 start/stop/restart state machine."
 HOMEPAGE = "https://github.com/ibrahimjaime/final-project-assignment-apps-ibrahimjaime"
@@ -12,34 +12,27 @@ LICENSE = "CLOSED"
 
 DEPENDS += "libserialport"
 DEPENDS += "sqlite3"
-# --- Default: fetch from the app repo (the reproducible, "anyone can build
-# this" path). `?=` makes this a weak default so it can still be overridden
-# entirely if ever needed, though the normal way to develop against a local
-# working copy is EXTERNALSRC below, not overriding SRC_URI directly. Pin
-# SRCREV to a real commit once Sprint 1 stabilizes instead of AUTOREV. ---
-# SRC_URI ?= "git://github.com/ibrahimjaime/final-project-assignment-apps-ibrahimjaime.git;protocol=https;branch=master"
 
-# PV = "1.0"
-# S = "${WORKDIR}/git"
+# ======================================================================
+# SOURCE SELECTION: enable exactly ONE of the two options below.
+# After switching, run:  bitbake -c cleansstate data-logger
+# ======================================================================
 
-# SRCREV ?= "a1f5d5caf0b1b44441c49cafa505a06a712bd1cf"
+# --- OPTION A: fetch a fixed commit from Git (reproducible, used by CI) ---
+# To update the revision, replace SRCREV with a full 40-char commit hash.
+SRC_URI = "git://github.com/ibrahimjaime/final-project-assignment-apps-ibrahimjaime.git;protocol=https;branch=master"
+SRCREV = "fc2b086d180d2af2833c62ffc24bf9cb21dbd920"
+PV = "1.0+git${SRCPV}"
+S = "${WORKDIR}/git"
 
-# --- Local development option: compile directly from your own working
-# copy of the app repo instead of fetching from git. This is deliberately
-# NOT configured here, since it requires a machine-specific absolute path
-# that must never be committed to this layer. Instead, set it in your own
-# poky/build/conf/local.conf (a generated, machine-local file that is not
-# part of this repo's git history):
-#
-INHERIT += "externalsrc"
-EXTERNALSRC:pn-data-logger = "/home/ibrahim/Documents/course/final-project-assignment-apps"
-EXTERNALSRC_BUILD:pn-data-logger = "/home/ibrahim/Documents/course/final-project-assignment-apps"
-#
-# With that override in place, do_fetch/do_unpack/do_patch are skipped
-# entirely and do_compile runs directly against your working tree — so
-# local edits are picked up on the next `bitbake data-logger` without a
-# commit/push/re-fetch cycle. Remove those two lines (or comment them out)
-# to go back to building from the git-fetched SRC_URI above. ---
+# --- OPTION B: build from your local working copy (no fetch, no commit needed) ---
+# Machine-specific path: do NOT commit this option enabled.
+#inherit externalsrc
+#EXTERNALSRC = "/home/ibrahim/Documents/course/final-project-assignment-apps"
+#EXTERNALSRC_BUILD = "/home/ibrahim/Documents/course/final-project-assignment-apps"
+#PV = "1.0"
+
+# ======================================================================
 
 inherit update-rc.d
 
@@ -47,12 +40,9 @@ INITSCRIPT_NAME = "data-logger"
 INITSCRIPT_PARAMS = "defaults 90"
 
 do_compile() {
-    # The app's own Makefile already respects CC/CFLAGS/LDFLAGS from the
-    # environment (see its `CC ?= gcc` pattern); oe_runmake exports the
-    # cross-toolchain bitbake selected for this MACHINE automatically, so
-    # no Yocto-specific changes are needed in the app repo's Makefile.
-    # Works identically whether S came from the git fetch above or from
-    # an EXTERNALSRC override.
+    # The app's Makefile respects CC/CFLAGS/LDFLAGS from the environment;
+    # oe_runmake passes the cross-toolchain selected for this MACHINE.
+    # Works the same for Option A (fetched source) and Option B (local source).
     oe_runmake
 }
 

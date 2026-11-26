@@ -1,20 +1,22 @@
 #!/bin/bash
 # Cleanup script for the Data Logging System Yocto build.
 #
-# Default (no flags): cleans the data-logger recipe's sstate/work output
-# (bitbake -c cleansstate) AND, if you're using the EXTERNALSRC local-dev
-# override, runs `make clean` in your local app checkout too — this is
-# exactly the combination that would have caught the stale-native-binary
-# bug we hit earlier (a leftover x86-64 build from a native `make` test
-# silently getting copied into an aarch64 package because timestamps
-# looked up to date).
+# Default (no flags): bitbake -c cleansstate data-logger, AND 'make clean' in
+# your local app checkout if the recipe is currently using externalsrc
+# (Option B). That combination prevents the stale-binary problem: a leftover
+# x86-64 binary from a native 'make' being packaged into the aarch64 image.
 #
 # Usage:
-#   ./clean.sh              # sstate-clean the recipe + clean local app checkout if applicable
-#   ./clean.sh --sstate     # only the sstate/work clean
-#   ./clean.sh --app        # only the local app checkout clean
-#   ./clean.sh --full       # also wipe tmp/, sstate-cache/, cache/ for a true from-scratch rebuild
+#   ./clean.sh               # cleansstate the recipe + make clean in local checkout (if any)
+#   ./clean.sh --sstate      # only bitbake -c cleansstate data-logger
+#   ./clean.sh --app         # only 'make clean' in the local app checkout
+#   ./clean.sh --downloads   # also delete DL_DIR (to test a build with an empty DL_DIR)
+#   ./clean.sh --full        # also delete TMPDIR, SSTATE_DIR and the parse cache
+#                            # (DL_DIR is kept unless --downloads is also given)
+#   ./clean.sh --yes         # skip confirmation prompts for destructive options
 #   ./clean.sh --help
+#
+# Flags can be combined, e.g.: ./clean.sh --sstate --downloads --yes
 
 set -e
 
@@ -27,7 +29,9 @@ RECIPE_NAME="data-logger"
 
 DO_SSTATE=0
 DO_APP=0
+DO_DL=0
 DO_FULL=0
+ASSUME_YES=0
 
 if [ "$#" -eq 0 ]; then
     DO_SSTATE=1
@@ -36,9 +40,11 @@ fi
 
 for arg in "$@"; do
     case "$arg" in
-        --sstate) DO_SSTATE=1 ;;
-        --app)    DO_APP=1 ;;
-        --full)   DO_FULL=1 ;;
+        --sstate)    DO_SSTATE=1 ;;
+        --app)       DO_APP=1 ;;
+        --downloads) DO_DL=1 ;;
+        --full)      DO_FULL=1 ;;
+        --yes|-y)    ASSUME_YES=1 ;;
         --help|-h)
             grep '^#' "$0" | sed 's/^# \{0,1\}//'
             exit 0
@@ -51,46 +57,104 @@ for arg in "$@"; do
 done
 
 if [ ! -d "$BUILD_DIR" ]; then
-    echo "No build directory at $BUILD_DIR — nothing to clean. Run build.sh first."
+    echo "No build directory at $BUILD_DIR - nothing to clean. Run build.sh first."
     exit 0
 fi
 
 # shellcheck disable=SC1091
 source "$POKY_DIR/oe-init-build-env" "$BUILD_DIR" > /dev/null
 
+# --- Helpers ---------------------------------------------------------------
+
+# Refuse to delete empty or critical paths.
+safe_rm() {
+    local p="$1"
+    case "$p" in
+        ""|"/"|"$HOME"|"$REPO_ROOT"|"$POKY_DIR"|"$BUILD_DIR")
+            echo "REFUSING to delete suspicious path: '$p'"
+            return 1
+            ;;
+    esac
+    if [ -e "$p" ]; then
+        echo "Removing $p"
+        rm -rf "$p"
+    else
+        echo "Already absent: $p"
+    fi
+}
+
+confirm() {
+    [ "$ASSUME_YES" -eq 1 ] && return 0
+    local ans
+    read -r -p "$1 [y/N] " ans
+    [[ "$ans" =~ ^[Yy]$ ]]
+}
+
+# --- Resolve all paths BEFORE deleting anything ----------------------------
+# (bitbake can't be queried once tmp/ is gone, and a parse failure must not
+# turn into an rm -rf on an empty path.)
+ENV_DUMP="$(bitbake -e "$RECIPE_NAME" 2>/dev/null || true)"
+
+getvar() {
+    printf '%s\n' "$ENV_DUMP" | sed -n "s/^$1=\"\(.*\)\"$/\1/p" | head -n1
+}
+
+RESOLVED_DL="$(getvar DL_DIR)"
+RESOLVED_SSTATE="$(getvar SSTATE_DIR)"
+RESOLVED_TMP="$(getvar TMPDIR)"
+RESOLVED_EXT="$(getvar EXTERNALSRC)"
+
+if [ -z "$ENV_DUMP" ]; then
+    echo "WARNING: bitbake could not parse the '$RECIPE_NAME' recipe (syntax error or missing layer?)."
+    if [ "$DO_DL" -eq 1 ] || [ "$DO_FULL" -eq 1 ] || [ "$DO_APP" -eq 1 ] || [ "$DO_SSTATE" -eq 1 ]; then
+        echo "Aborting: refusing to clean without knowing the real paths. Fix the recipe and retry."
+        exit 1
+    fi
+fi
+
+# --- 1. sstate / work output of the recipe ---------------------------------
 if [ "$DO_SSTATE" -eq 1 ]; then
     echo "Cleaning sstate/work output for $RECIPE_NAME..."
     bitbake -c cleansstate "$RECIPE_NAME"
 fi
 
+# --- 2. make clean in the local app checkout (externalsrc / Option B) ------
 if [ "$DO_APP" -eq 1 ]; then
-    # Ask bitbake for the recipe's actual source directory rather than
-    # assuming or hardcoding a path — this works whether you're on the
-    # default git-fetch SRC_URI (S is inside tmp/work, already handled by
-    # cleansstate above) or using an EXTERNALSRC override pointing at your
-    # own checkout (in which case S is your real working tree, and only
-    # `make clean` there — not cleansstate — actually removes its .o/binary).
-    RECIPE_S="$(bitbake -e "$RECIPE_NAME" 2>/dev/null | grep -m1 '^S=' | cut -d'"' -f2)"
-
-    if [ -n "$RECIPE_S" ] && [ -d "$RECIPE_S" ] && [ -f "$RECIPE_S/Makefile" ]; then
-        case "$RECIPE_S" in
-            "$BUILD_DIR"/tmp/work/*)
-                echo "Recipe source is bitbake's own fetched copy under tmp/work — already handled by --sstate, skipping."
-                ;;
-            *)
-                echo "Detected local EXTERNALSRC checkout at $RECIPE_S — running 'make clean' there."
-                make -C "$RECIPE_S" clean
-                ;;
-        esac
+    if [ -n "$RESOLVED_EXT" ]; then
+        if [ -f "$RESOLVED_EXT/Makefile" ]; then
+            echo "Recipe uses a local checkout (EXTERNALSRC): running 'make clean' in $RESOLVED_EXT"
+            make -C "$RESOLVED_EXT" clean
+        else
+            echo "EXTERNALSRC is $RESOLVED_EXT but it has no Makefile - skipping app clean."
+        fi
     else
-        echo "Could not resolve a local Makefile for $RECIPE_NAME's source dir — skipping app clean."
+        echo "Recipe is fetching from Git (Option A): no local checkout to clean."
     fi
 fi
 
+# --- 3. DL_DIR (for the empty-DL_DIR clean-build test) ---------------------
+if [ "$DO_DL" -eq 1 ]; then
+    if confirm "Delete DL_DIR ($RESOLVED_DL)? All sources will be re-downloaded."; then
+        safe_rm "$RESOLVED_DL"
+    else
+        echo "Skipped DL_DIR."
+    fi
+fi
+
+# --- 4. Full from-scratch wipe ---------------------------------------------
 if [ "$DO_FULL" -eq 1 ]; then
-    echo "Removing tmp/, sstate-cache/, and cache/ under $BUILD_DIR for a full from-scratch rebuild..."
-    rm -rf "$BUILD_DIR/tmp" "$BUILD_DIR/sstate-cache" "$BUILD_DIR/cache"
-    echo "Done. Next build.sh run will re-fetch/re-build everything, including base Yocto layers — expect a long build."
+    echo "This deletes:"
+    echo "  TMPDIR:     $RESOLVED_TMP"
+    echo "  SSTATE_DIR: $RESOLVED_SSTATE"
+    echo "  parse cache: $BUILD_DIR/cache"
+    echo "DL_DIR ($RESOLVED_DL) is kept unless --downloads was also given."
+    if confirm "Proceed? The next build will take a very long time."; then
+        safe_rm "$RESOLVED_TMP"
+        safe_rm "$RESOLVED_SSTATE"
+        safe_rm "$BUILD_DIR/cache"
+    else
+        echo "Skipped full wipe."
+    fi
 fi
 
 echo "Clean complete."
