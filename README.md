@@ -6,7 +6,6 @@ https://github.com/users/ibrahimjaime/projects/4/views/1
 
 # Yocto Data Logger Platform
 
-[![lint](https://github.com/ibrahimjaime/final-project-assignment-ibrahimjaime/actions/workflows/lint.yml/badge.svg?branch=main)](https://github.com/ibrahimjaime/final-project-assignment-ibrahimjaime/actions/workflows/lint.yml)
 [![app-tests](https://github.com/ibrahimjaime/final-project-assignment-apps-ibrahimjaime/actions/workflows/app-tests.yml/badge.svg?branch=master)](https://github.com/ibrahimjaime/final-project-assignment-apps-ibrahimjaime/actions/workflows/app-tests.yml)
 
 Builds a bootable Raspberry Pi 4 (64-bit) image with the
