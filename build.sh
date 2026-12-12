@@ -104,17 +104,17 @@ if ! bitbake-layers show-layers | grep -q "meta-raspberrypi"; then
 else
     echo "meta-raspberrypi layer already exists"
 fi
-if ! bitbake-layers show-layers | grep -q "meta-python"; then
-    echo "Adding meta-python layer"
-    bitbake-layers add-layer "$META_PYTHON_DIR"
-else
-    echo "meta-python layer already exists"
-fi
 if ! bitbake-layers show-layers | grep -q "meta-oe"; then
     echo "Adding meta-oe layer"
     bitbake-layers add-layer "$META_OE_DIR"
 else
     echo "meta-oe layer already exists"
+fi
+if ! bitbake-layers show-layers | grep -q "meta-python"; then
+    echo "Adding meta-python layer"
+    bitbake-layers add-layer "$META_PYTHON_DIR"
+else
+    echo "meta-python layer already exists"
 fi
 if ! bitbake-layers show-layers | grep -q "meta-data-logger"; then
     echo "Adding meta-data-logger layer"
