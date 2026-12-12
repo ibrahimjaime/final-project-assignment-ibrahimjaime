@@ -200,7 +200,6 @@ build the image.
 
 ```
 .
-├── .github/workflows/lint.yml        CI: shell script syntax
 ├── .gitmodules                       submodules, branch kirkstone
 ├── build.sh                          automated image build
 ├── clean.sh                          cleanup
